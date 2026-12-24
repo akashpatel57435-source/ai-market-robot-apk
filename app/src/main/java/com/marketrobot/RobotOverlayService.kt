@@ -25,7 +25,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -35,11 +34,8 @@ import kotlin.math.abs
 
 class Robot3DView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    var glowHex: String = "#38BDF8"
-        set(value) {
-            field = value
-            invalidate()
-        }
+    var glowHex: String = "#64748B"
+        set(value) { field = value; invalidate() }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -48,13 +44,12 @@ class Robot3DView(context: Context) : View(context) {
         val cx = w / 2f
         val cy = h * 0.54f
         val r = w * 0.36f
-        val glowColor = Color.parseColor(glowHex)
+        val glow = Color.parseColor(glowHex)
 
         paint.shader = RadialGradient(
             cx, cy, w * 0.49f,
-            intArrayOf(Color.argb(130, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)), Color.TRANSPARENT),
-            floatArrayOf(0.5f, 1f),
-            Shader.TileMode.CLAMP
+            intArrayOf(Color.argb(140, Color.red(glow), Color.green(glow), Color.blue(glow)), Color.TRANSPARENT),
+            floatArrayOf(0.5f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(cx, cy, w * 0.49f, paint)
 
@@ -62,30 +57,27 @@ class Robot3DView(context: Context) : View(context) {
         paint.color = Color.parseColor("#CBD5E1")
         paint.strokeWidth = w * 0.055f
         canvas.drawLine(cx, cy - r * 0.9f, cx, h * 0.13f, paint)
-        paint.color = glowColor
+        paint.color = glow
         canvas.drawCircle(cx, h * 0.12f, w * 0.075f, paint)
 
         paint.shader = RadialGradient(
             cx - r * 0.32f, cy - r * 0.32f, r * 1.35f,
             intArrayOf(Color.WHITE, Color.parseColor("#CBD5E1"), Color.parseColor("#475569"), Color.parseColor("#1E293B")),
-            floatArrayOf(0f, 0.35f, 0.78f, 1f),
-            Shader.TileMode.CLAMP
+            floatArrayOf(0f, 0.35f, 0.78f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(cx, cy, r, paint)
 
         paint.shader = null
         paint.color = Color.parseColor("#0B1120")
-        val visor = RectF(cx - r * 0.72f, cy - r * 0.32f, cx + r * 0.72f, cy + r * 0.28f)
-        canvas.drawRoundRect(visor, r * 0.28f, r * 0.28f, paint)
+        canvas.drawRoundRect(RectF(cx - r * 0.72f, cy - r * 0.32f, cx + r * 0.72f, cy + r * 0.28f), r * 0.28f, r * 0.28f, paint)
 
-        paint.color = glowColor
+        paint.color = glow
         canvas.drawCircle(cx - r * 0.3f, cy - r * 0.02f, r * 0.16f, paint)
         canvas.drawCircle(cx + r * 0.3f, cy - r * 0.02f, r * 0.16f, paint)
 
         paint.color = Color.WHITE
         canvas.drawCircle(cx - r * 0.34f, cy - r * 0.08f, r * 0.055f, paint)
         canvas.drawCircle(cx + r * 0.26f, cy - r * 0.08f, r * 0.055f, paint)
-
         paint.color = Color.argb(120, 255, 255, 255)
         canvas.drawOval(RectF(cx - r * 0.42f, cy - r * 0.82f, cx + r * 0.15f, cy - r * 0.56f), paint)
     }
@@ -96,18 +88,21 @@ class RobotOverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var bubble: Robot3DView
     private lateinit var bubbleParams: WindowManager.LayoutParams
+    private lateinit var miniAlert: TextView
+    private lateinit var miniParams: WindowManager.LayoutParams
     private lateinit var popup: LinearLayout
     private lateinit var popupParams: WindowManager.LayoutParams
     private lateinit var tvHeader: TextView
-    private lateinit var tvBody: TextView
+    private lateinit var tvLevels: TextView
+    private lateinit var tvReason: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private var popupVisible = false
 
     private val pollTask = object : Runnable {
         override fun run() {
-            fetchNiftyScan()
-            handler.postDelayed(this, 120_000L)
+            fetchSignal(false)
+            handler.postDelayed(this, 60_000L)
         }
     }
 
@@ -117,7 +112,7 @@ class RobotOverlayService : Service() {
         super.onCreate()
         startForegroundNotif()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        setupBubble()
+        setupBubbleAndAlert()
         setupPopup()
     }
 
@@ -132,12 +127,12 @@ class RobotOverlayService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
-                NotificationChannel(channelId, "3D AI Nifty Robot", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(channelId, "NIFTY 50 AI Robot", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val notif = Notification.Builder(this, channelId)
-            .setContentTitle("3D AI Nifty Robot Active")
-            .setContentText("Scanning Nifty 50 BUY / AVOID setups")
+            .setContentTitle("NIFTY 50 3D AI Robot")
+            .setContentText("Active during NSE market hours (9:15 AM - 3:30 PM)")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -147,21 +142,48 @@ class RobotOverlayService : Service() {
         }
     }
 
-    private fun setupBubble() {
-        bubble = Robot3DView(this)
-        val size = (46 * resources.displayMetrics.density).toInt()
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else WindowManager.LayoutParams.TYPE_PHONE
+    private fun overlayType() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    else WindowManager.LayoutParams.TYPE_PHONE
 
+    private fun bubblePx() = (46 * resources.displayMetrics.density).toInt()
+
+    private fun setupBubbleAndAlert() {
+        val size = bubblePx()
+        bubble = Robot3DView(this)
         bubbleParams = WindowManager.LayoutParams(
-            size, size, type,
+            size, size, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 20
             y = 260
+        }
+
+        miniAlert = TextView(this).apply {
+            text = ""
+            textSize = 10.5f
+            setTextColor(Color.WHITE)
+            setPadding(18, 10, 18, 10)
+            background = GradientDrawable().apply {
+                cornerRadius = 18f
+                setColor(Color.parseColor("#E60F172A"))
+                setStroke(2, Color.parseColor("#22C55E"))
+            }
+            visibility = View.GONE
+            setOnClickListener { togglePopup() }
+        }
+        miniParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = bubbleParams.x + size + 8
+            y = bubbleParams.y + 4
         }
 
         var startX = 0
@@ -181,7 +203,10 @@ class RobotOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     bubbleParams.x = startX + (event.rawX - touchX).toInt()
                     bubbleParams.y = startY + (event.rawY - touchY).toInt()
+                    miniParams.x = bubbleParams.x + size + 8
+                    miniParams.y = bubbleParams.y + 4
                     wm.updateViewLayout(bubble, bubbleParams)
+                    wm.updateViewLayout(miniAlert, miniParams)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -194,6 +219,7 @@ class RobotOverlayService : Service() {
             }
         }
         wm.addView(bubble, bubbleParams)
+        wm.addView(miniAlert, miniParams)
     }
 
     private fun setupPopup() {
@@ -201,7 +227,7 @@ class RobotOverlayService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 22, 28, 22)
             background = GradientDrawable().apply {
-                cornerRadius = 26f
+                cornerRadius = 24f
                 setColor(Color.parseColor("#F00F172A"))
                 setStroke(2, Color.parseColor("#38BDF8"))
             }
@@ -209,57 +235,52 @@ class RobotOverlayService : Service() {
         }
 
         tvHeader = TextView(this).apply {
-            text = "🤖 Nifty 50 AI Scanner"
+            text = "NIFTY 50 Options AI"
             textSize = 14f
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 8)
         }
-
-        val scroll = ScrollView(this)
-        tvBody = TextView(this).apply {
-            text = "Nifty 50 scan ho raha hai..."
-            textSize = 12f
+        tvLevels = TextView(this).apply {
+            text = "Checking market status..."
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#FACC15"))
+            setPadding(0, 8, 0, 8)
+        }
+        tvReason = TextView(this).apply {
+            text = ""
+            textSize = 11.5f
             setTextColor(Color.parseColor("#E2E8F0"))
-            setPadding(0, 4, 0, 12)
+            setPadding(0, 0, 0, 12)
         }
-        scroll.addView(tvBody)
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
+        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val refreshBtn = Button(this).apply {
-            text = "↻ Scan Again"
+            text = "↻ Live"
             textSize = 11f
-            setOnClickListener {
-                tvBody.text = "Nifty 50 AI scan chal raha hai..."
-                fetchNiftyScan()
-            }
+            setOnClickListener { fetchSignal(false) }
+        }
+        val testBtn = Button(this).apply {
+            text = "Test Now"
+            textSize = 11f
+            setOnClickListener { fetchSignal(true) }
         }
         val closeBtn = Button(this).apply {
-            text = "✕ Hide"
+            text = "✕"
             textSize = 11f
             setOnClickListener { togglePopup() }
         }
         val blp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         btnRow.addView(refreshBtn, blp)
+        btnRow.addView(testBtn, blp)
         btnRow.addView(closeBtn, blp)
 
         popup.addView(tvHeader)
-        popup.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            (210 * resources.displayMetrics.density).toInt()
-        ))
+        popup.addView(tvLevels)
+        popup.addView(tvReason)
         popup.addView(btnRow)
 
-        val width = (280 * resources.displayMetrics.density).toInt()
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else WindowManager.LayoutParams.TYPE_PHONE
-
+        val width = (275 * resources.displayMetrics.density).toInt()
         popupParams = WindowManager.LayoutParams(
-            width,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
+            width, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -272,40 +293,59 @@ class RobotOverlayService : Service() {
     private fun togglePopup() {
         popupVisible = !popupVisible
         popup.visibility = if (popupVisible) View.VISIBLE else View.GONE
-        if (popupVisible) fetchNiftyScan()
+        if (popupVisible) fetchSignal(false)
     }
 
-    private fun fetchNiftyScan() {
+    private fun fetchSignal(force: Boolean) {
         thread {
             try {
-                val url = URL("http://127.0.0.1:8000/nifty50-scan")
+                val url = URL("http://127.0.0.1:8000/nifty-option-signal?force=$force")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = 10_000
-                conn.readTimeout = 30_000
+                conn.readTimeout = 25_000
                 val text = conn.inputStream.bufferedReader().readText()
                 val json = JSONObject(text)
 
-                val colorName = json.optString("robot_color", "yellow")
-                val buys = json.optInt("buy_count", 0)
-                val avoids = json.optInt("avoid_count", 0)
-                val aiPick = json.optString("ai_pick", "No AI output")
+                val alert = json.optBoolean("alert", false)
+                val marketOpen = json.optBoolean("market_open", false)
+                val colorName = json.optString("robot_color", "gray")
+                val pick = json.optString("option_pick", "WAIT")
+                val entry = json.optInt("entry", 0)
+                val tr = json.optInt("tr", 0)
+                val sl = json.optInt("sl", 0)
+                val rsi = json.optDouble("rsi", 0.0)
+                val reason = json.optString("ai_reason", "")
+                val timeIst = json.optString("time_ist", "")
 
                 val glowHex = when (colorName) {
                     "green" -> "#22C55E"
                     "red" -> "#EF4444"
                     "yellow" -> "#EAB308"
-                    else -> "#38BDF8"
+                    else -> "#64748B"
                 }
 
                 handler.post {
                     bubble.glowHex = glowHex
-                    tvHeader.text = "Nifty 50 • 🟢$buys Buy | 🔴$avoids Avoid"
-                    tvBody.text = aiPick
+                    tvHeader.text = "$pick • $timeIst"
+                    if (!marketOpen && !force) {
+                        tvLevels.text = "Market Closed (Mon-Fri 9:15-3:30 IST)"
+                        miniAlert.visibility = View.GONE
+                    } else if (alert) {
+                        tvLevels.text = "Entry: $entry | TR: $tr | SL: $sl | RSI: $rsi"
+                        miniAlert.text = "$pick\nTR:$tr  SL:$sl"
+                        (miniAlert.background as GradientDrawable).setStroke(2, Color.parseColor(glowHex))
+                        miniAlert.visibility = View.VISIBLE
+                    } else {
+                        tvLevels.text = "Spot: $entry | RSI: $rsi | Wait"
+                        miniAlert.visibility = View.GONE
+                    }
+                    tvReason.text = reason
                 }
             } catch (e: Exception) {
                 handler.post {
                     bubble.glowHex = "#64748B"
-                    tvBody.text = "Termux server se connect nahi hua:\n${e.message}"
+                    tvReason.text = "Termux connect issue: ${e.message}"
+                    miniAlert.visibility = View.GONE
                 }
             }
         }
@@ -314,6 +354,7 @@ class RobotOverlayService : Service() {
     override fun onDestroy() {
         handler.removeCallbacks(pollTask)
         if (::bubble.isInitialized) wm.removeView(bubble)
+        if (::miniAlert.isInitialized) wm.removeView(miniAlert)
         if (::popup.isInitialized) wm.removeView(popup)
         super.onDestroy()
     }
