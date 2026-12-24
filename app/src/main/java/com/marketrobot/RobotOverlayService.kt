@@ -78,7 +78,7 @@ class RobotOverlayService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_DATA_SYNC)
+            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(1, notif)
         }
