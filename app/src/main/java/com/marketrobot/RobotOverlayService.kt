@@ -93,11 +93,13 @@ class RobotOverlayService : Service() {
     private lateinit var popup: LinearLayout
     private lateinit var popupParams: WindowManager.LayoutParams
     private lateinit var tvHeader: TextView
-    private lateinit var tvLevels: TextView
+    private lateinit var tvRule: TextView
+    private lateinit var tvIndicators: TextView
     private lateinit var tvReason: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private var popupVisible = false
+    private var timeframe = "5m"
 
     private val pollTask = object : Runnable {
         override fun run() {
@@ -127,12 +129,12 @@ class RobotOverlayService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
-                NotificationChannel(channelId, "NIFTY 50 AI Robot", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(channelId, "NIFTY 50 Rule Engine", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val notif = Notification.Builder(this, channelId)
-            .setContentTitle("NIFTY 50 3D AI Robot")
-            .setContentText("Active during NSE market hours (9:15 AM - 3:30 PM)")
+            .setContentTitle("NIFTY 50 AI Rule Engine")
+            .setContentText("EMA 20/50/200 • VWAP • RSI • S/R")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -155,17 +157,13 @@ class RobotOverlayService : Service() {
             size, size, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 20
-            y = 260
-        }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 20; y = 260 }
 
         miniAlert = TextView(this).apply {
             text = ""
-            textSize = 10.5f
+            textSize = 10f
             setTextColor(Color.WHITE)
-            setPadding(18, 10, 18, 10)
+            setPadding(16, 8, 16, 8)
             background = GradientDrawable().apply {
                 cornerRadius = 18f
                 setColor(Color.parseColor("#E60F172A"))
@@ -186,23 +184,13 @@ class RobotOverlayService : Service() {
             y = bubbleParams.y + 4
         }
 
-        var startX = 0
-        var startY = 0
-        var touchX = 0f
-        var touchY = 0f
-
+        var sx = 0; var sy = 0; var tx = 0f; var ty = 0f
         bubble.setOnTouchListener { _, event ->
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = bubbleParams.x
-                    startY = bubbleParams.y
-                    touchX = event.rawX
-                    touchY = event.rawY
-                    true
-                }
+                MotionEvent.ACTION_DOWN -> { sx = bubbleParams.x; sy = bubbleParams.y; tx = event.rawX; ty = event.rawY; true }
                 MotionEvent.ACTION_MOVE -> {
-                    bubbleParams.x = startX + (event.rawX - touchX).toInt()
-                    bubbleParams.y = startY + (event.rawY - touchY).toInt()
+                    bubbleParams.x = sx + (event.rawX - tx).toInt()
+                    bubbleParams.y = sy + (event.rawY - ty).toInt()
                     miniParams.x = bubbleParams.x + size + 8
                     miniParams.y = bubbleParams.y + 4
                     wm.updateViewLayout(bubble, bubbleParams)
@@ -210,9 +198,7 @@ class RobotOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (abs(event.rawX - touchX) < 12 && abs(event.rawY - touchY) < 12) {
-                        togglePopup()
-                    }
+                    if (abs(event.rawX - tx) < 12 && abs(event.rawY - ty) < 12) togglePopup()
                     true
                 }
                 else -> false
@@ -225,68 +211,41 @@ class RobotOverlayService : Service() {
     private fun setupPopup() {
         popup = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 22, 28, 22)
+            setPadding(24, 20, 24, 20)
             background = GradientDrawable().apply {
                 cornerRadius = 24f
-                setColor(Color.parseColor("#F00F172A"))
+                setColor(Color.parseColor("#F20F172A"))
                 setStroke(2, Color.parseColor("#38BDF8"))
             }
             visibility = View.GONE
         }
 
-        tvHeader = TextView(this).apply {
-            text = "NIFTY 50 Options AI"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-        }
-        tvLevels = TextView(this).apply {
-            text = "Checking market status..."
-            textSize = 12.5f
-            setTextColor(Color.parseColor("#FACC15"))
-            setPadding(0, 8, 0, 8)
-        }
-        tvReason = TextView(this).apply {
-            text = ""
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#E2E8F0"))
-            setPadding(0, 0, 0, 12)
-        }
+        tvHeader = TextView(this).apply { text = "NIFTY 50 ($timeframe)"; textSize = 13.5f; setTextColor(Color.WHITE) }
+        tvRule = TextView(this).apply { text = "Checking rules..."; textSize = 11.5f; setTextColor(Color.parseColor("#FACC15")); setPadding(0, 6, 0, 6) }
+        tvIndicators = TextView(this).apply { text = ""; textSize = 10.5f; setTextColor(Color.parseColor("#93C5FD")); setPadding(0, 0, 0, 8) }
+        tvReason = TextView(this).apply { text = ""; textSize = 11f; setTextColor(Color.parseColor("#E2E8F0")); setPadding(0, 0, 0, 10) }
 
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val refreshBtn = Button(this).apply {
-            text = "↻ Live"
-            textSize = 11f
-            setOnClickListener { fetchSignal(false) }
-        }
-        val testBtn = Button(this).apply {
-            text = "Test Now"
-            textSize = 11f
-            setOnClickListener { fetchSignal(true) }
-        }
-        val closeBtn = Button(this).apply {
-            text = "✕"
-            textSize = 11f
-            setOnClickListener { togglePopup() }
-        }
-        val blp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        btnRow.addView(refreshBtn, blp)
-        btnRow.addView(testBtn, blp)
-        btnRow.addView(closeBtn, blp)
+        val tfRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btn5m = Button(this).apply { text = "5m"; textSize = 10f; setOnClickListener { timeframe = "5m"; fetchSignal(true) } }
+        val btn15m = Button(this).apply { text = "15m"; textSize = 10f; setOnClickListener { timeframe = "15m"; fetchSignal(true) } }
+        val btnTest = Button(this).apply { text = "Test"; textSize = 10f; setOnClickListener { fetchSignal(true) } }
+        val btnHide = Button(this).apply { text = "✕"; textSize = 10f; setOnClickListener { togglePopup() } }
+
+        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        tfRow.addView(btn5m, lp); tfRow.addView(btn15m, lp); tfRow.addView(btnTest, lp); tfRow.addView(btnHide, lp)
 
         popup.addView(tvHeader)
-        popup.addView(tvLevels)
+        popup.addView(tvRule)
+        popup.addView(tvIndicators)
         popup.addView(tvReason)
-        popup.addView(btnRow)
+        popup.addView(tfRow)
 
-        val width = (275 * resources.displayMetrics.density).toInt()
+        val width = (288 * resources.displayMetrics.density).toInt()
         popupParams = WindowManager.LayoutParams(
             width, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 140
-        }
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 120 }
         wm.addView(popup, popupParams)
     }
 
@@ -299,25 +258,30 @@ class RobotOverlayService : Service() {
     private fun fetchSignal(force: Boolean) {
         thread {
             try {
-                val url = URL("http://127.0.0.1:8000/nifty-option-signal?force=$force")
+                val url = URL("http://127.0.0.1:8000/nifty-option-signal?interval=$timeframe&force=$force")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 25_000
-                val text = conn.inputStream.bufferedReader().readText()
-                val json = JSONObject(text)
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
 
                 val alert = json.optBoolean("alert", false)
-                val marketOpen = json.optBoolean("market_open", false)
-                val colorName = json.optString("robot_color", "gray")
+                val open = json.optBoolean("market_open", false)
                 val pick = json.optString("option_pick", "WAIT")
+                val rule = json.optString("rule_name", "")
                 val entry = json.optInt("entry", 0)
                 val tr = json.optInt("tr", 0)
                 val sl = json.optInt("sl", 0)
                 val rsi = json.optDouble("rsi", 0.0)
+                val ema20 = json.optDouble("ema20", 0.0)
+                val ema50 = json.optDouble("ema50", 0.0)
+                val ema200 = json.optDouble("ema200", 0.0)
+                val vwap = json.optDouble("vwap", 0.0)
+                val atr = json.optDouble("atr", 0.0)
+                val sup = json.optDouble("support", 0.0)
+                val res = json.optDouble("resistance", 0.0)
                 val reason = json.optString("ai_reason", "")
-                val timeIst = json.optString("time_ist", "")
-
-                val glowHex = when (colorName) {
+                val tIst = json.optString("time_ist", "")
+                val glowHex = when (json.optString("robot_color", "gray")) {
                     "green" -> "#22C55E"
                     "red" -> "#EF4444"
                     "yellow" -> "#EAB308"
@@ -326,18 +290,21 @@ class RobotOverlayService : Service() {
 
                 handler.post {
                     bubble.glowHex = glowHex
-                    tvHeader.text = "$pick • $timeIst"
-                    if (!marketOpen && !force) {
-                        tvLevels.text = "Market Closed (Mon-Fri 9:15-3:30 IST)"
+                    tvHeader.text = "$pick • $timeframe • $tIst"
+                    if (!open && !force) {
+                        tvRule.text = "Market Closed (Mon-Fri 9:15-3:30 IST)"
+                        tvIndicators.text = ""
                         miniAlert.visibility = View.GONE
-                    } else if (alert) {
-                        tvLevels.text = "Entry: $entry | TR: $tr | SL: $sl | RSI: $rsi"
-                        miniAlert.text = "$pick\nTR:$tr  SL:$sl"
-                        (miniAlert.background as GradientDrawable).setStroke(2, Color.parseColor(glowHex))
-                        miniAlert.visibility = View.VISIBLE
                     } else {
-                        tvLevels.text = "Spot: $entry | RSI: $rsi | Wait"
-                        miniAlert.visibility = View.GONE
+                        tvRule.text = if (alert) "RULE: $rule\nEntry:$entry | TR:$tr | SL:$sl" else "RULE: $rule (No Trade)"
+                        tvIndicators.text = "RSI:$rsi | VWAP:$vwap | ATR:$atr\nEMA20:$ema20 | 50:$ema50 | 200:$ema200\nS:$sup | R:$res"
+                        if (alert) {
+                            miniAlert.text = "$pick\nTR:$tr SL:$sl"
+                            (miniAlert.background as GradientDrawable).setStroke(2, Color.parseColor(glowHex))
+                            miniAlert.visibility = View.VISIBLE
+                        } else {
+                            miniAlert.visibility = View.GONE
+                        }
                     }
                     tvReason.text = reason
                 }
